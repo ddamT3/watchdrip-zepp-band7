@@ -4,6 +4,7 @@ import {
   SERVER_INFO_URL,
   SERVER_URL,
   SERVER_PUT_TREATMENTS_URL,
+  TEST_DATA,
 } from "../utils/config/constants";
 
 // const logger = DeviceRuntimeCore.HmLogger.getLogger("watchdrip_side");
@@ -81,6 +82,40 @@ AppSideService({
             let url = SERVER_URL;
             switch (jsonRpc.method) {
                 case Commands.getInfo:
+                    if (TEST_DATA) {
+                        const now = Date.now();
+
+                        return ctx.response({
+                            data: {
+                                result: JSON.stringify({
+                                    bg: {
+                                        delta: "+4",
+                                        isHigh: false,
+                                        isLow: false,
+                                        isStale: false,
+                                        time: now - 60000,
+                                        trend: "Flat",
+                                        val: "123",
+                                    },
+                                    status: {
+                                        bat: 80,
+                                        isMgdl: true,
+                                        now: now,
+                                    },
+                                    treatment: {
+                                        carbs: 0,
+                                        time: 0,
+                                    },
+                                    pump: {
+                                        bat: -1.0,
+                                        iob: -1.0,
+                                        reservoir: -1.0,
+                                    },
+                                }),
+                            },
+                        });
+                    }
+
                     return fetchInfo(ctx, url + SERVER_INFO_URL + "?" + params);
                 case Commands.getImg:
                     return fetchRaw(ctx, url + "get_img.php?" + params);

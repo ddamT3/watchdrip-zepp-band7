@@ -1,5 +1,10 @@
 import {MessageBuilder} from "../shared/message";
-import {Commands, SERVER_INFO_URL, SERVER_URL,} from "../utils/config/constants";
+import {
+  Commands,
+  SERVER_INFO_URL,
+  SERVER_URL,
+  SERVER_PUT_TREATMENTS_URL,
+} from "../utils/config/constants";
 
 // const logger = DeviceRuntimeCore.HmLogger.getLogger("watchdrip_side");
 const messageBuilder = new MessageBuilder();

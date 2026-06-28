@@ -5,3 +5,10 @@ and Android phone Watchdrip application (see the latest version on <a href="http
 The app is proving side app API for the watchface, so the watchface could directly fetch data from the Android App.
 As a additional option this app also can directly display the fetched data.  
 
+
+
+For Xiaomi Smart Band 7 / deviceSource 263:
+- use Zeus CLI 1.8.2
+- use target mi-band7-intl
+- Android WatchDrip+ webserver must be enabled
+- local URL: http://127.0.0.1:29863/info.json

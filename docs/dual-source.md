@@ -1,0 +1,59 @@
+# Dual Source — WatchDrip+ / GlucoDataHandler
+
+Date: 2026-12-28. Status: design proposal based on static source inspection; implementation and hardware validation pending.
+
+## Objective
+Extend this ZeppOS companion miniapp to support two selectable Android CGM data sources, retaining the existing watchface (ddamT3/watchdrip-face-miband7) unchanged. No modification of Zepp Android, band firmware, or Android provider APKs. Keep app ID 28962, existing CMD_GET_INFO protocol and WatchDrip+ as default for backward compatibility. This is read-only CGM display, not a therapeutic control path.
+
+## Architecture
+WatchDrip+ Android (127.0.0.1:29863/info.json?graph=1) OR GlucoDataHandler (127.0.0.1:17580) -> app-side provider adapter inside Zepp Android -> existing JSON result envelope -> watchface. The miniapp page runs on the band; app-side runs on the phone. Existing watchface can invoke app-side directly, without opening the miniapp page. Preserve original WatchDrip path, including existing optional commands.
+
+## Settings and persistence
+User selects one source in the miniapp Settings on the band, not in an independent phone UI. Miniapp owns the user-facing setting and persists it in its existing config.json. Proposed implementation: synchronize a copy to app-side persistent settingsStorage through CMD_SET_PROVIDER with ACK and CMD_GET_PROVIDER for reconciliation. The phone copy is needed because direct watchface requests do not carry the provider. No two independent user settings. Validate ZeppOS 1.0 settingsStorage availability and lifecycle on source 263 before relying on it. Commit the selected setting only after ACK; handle disconnected state, lost ACK, retries, restart and disagreement explicitly. Do not silently switch provider on failure. Clear or invalidate provider-specific caches on switch; guard against late responses from the previous source. Existing settings UI toggles booleans; implement an explicit mutually exclusive selection, not two independent toggles. Existing config migration/merge needs review (settings versus watchdripConfig names); preserve existing preferences.
+
+## GDH HTTP contract
+Source inspected: pachi81/GlucoDataHandler commit 3c5715c307e2f20529574dd726d88f29d63009c0, mobile/src/main/java/de/michelinside/glucodatahandler/xdripserver/XDripServer.kt and XDripSvgEntry.kt.
+- Server disabled by default; enable local xDrip-compatible server, port 17580, localhost by default. Avoid LAN exposure; check conflicts with other xDrip-compatible servers.
+- GET /sgv.json?count=24&brief_mode: date (epoch ms), sgv (integer), delta (numeric), direction (string). Default count 24; brief_mode is presence-based. Historical entries may omit delta/direction. Optional sensor parameter. Empty data can return literal Error with HTTP 200. Validate status, JSON shape, finite values and timestamps.
+- History cadence depends on GDH setting: one-minute samples or filtered approximately five-minute samples (at least 270 s separation). Select count/window accordingly, sort/deduplicate, do not invent missing points. Verify actual stored glucose units and ordering against runtime fixtures.
+- GET /status.json: settings.units, bgHigh, bgLow; thresholds normalized to mg/dL in inspected source. Verify unit semantics with both GDH display settings.
+- GET /pebble: current glucose, trend, IOB/COB; not needed for core face. Do not rely on its bgdelta (single-sample implementation may yield zero).
+- No image download or treatment-write endpoint in inspected server. Optional authentication for LAN mode is not needed for default local access.
+
+## Output contract
+Preserve response envelope {result: JSON.stringify(payload)} and existing error envelope. Fields: bg.val string, bg.delta signed integer string (do not fabricate zero when unavailable), bg.trend supported identifier, bg.time original measurement epoch ms, bg.isHigh/isLow from validated thresholds, bg.isStale based on actual age; status.now phone time, status.isMgdl true for normalized mg/dL, status.bat empty if unavailable. Unknown optional treatment/pump/external values must remain unknown, not invented. Validate trend mapping (DoubleUp, SingleUp, FortyFiveUp, Flat, FortyFiveDown, SingleDown, DoubleDown; safe unknown fallback) and delta semantics for one-minute data and out-of-range values. Preserve LOW/HIGH semantics only when supported by evidence. Do not present invalid or stale values as fresh.
+
+Graph is rendered by watchface, not fetched as image. Output graph={start,end,fuzzer:0,lines:[...]}; each line has name,color,points:[[epochMs,glucose],...] . Groups lineHigh, lineLow (two threshold endpoints), high, inRange, low (classified measured samples). Match existing graph window and colors against real WatchDrip fixtures; no interpolation of missing measurements. Watchface viewport 40–400 mg/dL; AOD does not draw graph. Face battery is local hmSensor BATTERY, independent of provider. Local bitmap assets remain unchanged. Test mode remains independent.
+
+## Existing compatibility and caveats
+Direct fetch is default; both direct and miniapp fetch use CMD_GET_INFO, timeout 5000 ms for entire transaction. Fetch GDH history and status in parallel where supported; cache validated thresholds with bounded lifetime, never hide missing/invalid status. Measure end-to-end latency and BLE payload size; retain timeout unless evidence requires change.
+Face normal control timer 10 s, AOD 30 s, ordinary fetch 10 min, sensor-age check 5 min 10 s, stale threshold 13 min. Companion sensor-age check 5 min 30 s; alarm interval 3 min. Preserve timestamps and existing cadence initially.
+Pre-existing discrepancy: face uses /storage/watchdrip/info.json and hmFS.SysPro configuration/update flags; companion uses /storage/js_apps/data/watchdrip/info.json and config.json. Use app fetch/background mode cannot be certified from static inspection; test baseline and reconcile within companion if possible. Direct fetch is initial supported path; do not claim background parity until tested.
+CMD_GET_IMG/get_img.php is unrelated to face assets or graph; preserve for WatchDrip only, return explicit unsupported for GDH. CMD_PUT_TREATMENTS exists for WatchDrip, but add_treatment_page is unimplemented; no GDH write support and no new treatment controls. IOB/COB optional read-only fields may be evaluated separately.
+
+## Proposed changes
+app-side/index.js: dispatcher and provider configuration commands.
+app-side/providers/watchdrip.js: preserve existing HTTP behavior.
+app-side/providers/glucodatahandler.js: read-only fetch and normalization.
+utils/config/constants.js, global-constants.js: commands, defaults, endpoints.
+utils/watchdrip/config.js, page/index.js, localization: persistent setting, ACK/reconciliation and UI.
+app.json: bump version code/name for actual release, preserve app ID and targets.
+No changes to watchface planned; revisit only if a proven platform constraint prevents this design.
+
+## Validation / acceptance
+1. Capture baseline WatchDrip response and verify unchanged behavior before/after refactor.
+2. Unit fixtures: normal/high/low, unknown trend, signed delta, both unit settings, 1/5-minute history, empty/Error/malformed JSON, stale/future timestamps, missing thresholds, disconnection, graph gaps, bounded payload.
+3. Build with known Zeus CLI 1.8.2, target mi-band7-intl (deviceSource 263), preview QR via Zepp developer mode. Use static face during transfer if BLE congestion occurs.
+4. Real phone: enable GDH localhost server; verify app-side access, timeout, normal display, graph, AOD, stale and reconnect. Compare values and timestamps to GDH.
+5. Switch both directions; verify persistence after miniapp/band/phone restart and update, lost ACK, no BLE, no mixed-source data or silent fallback.
+6. Verify existing WatchDrip optional commands and baseline background/useAppFetch behavior; document any remaining limitation.
+7. Confirm no changes to face repo, no new Android APK, no therapeutic writes. Release only after regression and hardware evidence.
+
+## References
+- https://github.com/ddamT3/watchdrip-face-miband7/blob/main/utils/watchdrip/watchdrip.js (direct requests, graph, cache, test mode)
+- https://github.com/ddamT3/watchdrip-face-miband7/blob/main/utils/watchdrip/watchdrip-data.js (payload and stale logic)
+- https://github.com/ddamT3/watchdrip-face-miband7/blob/main/watchface/mi-band7/index.js (battery and graph rendering)
+- app-side/index.js, page/index.js, utils/watchdrip/config.js, utils/config/global-constants.js, utils/config/constants.js, app.json in this repository.
+- https://github.com/pachi81/GlucoDataHandler/blob/3c5715c307e2f20529574dd726d88f29d63009c0/mobile/src/main/java/de/michelinside/glucodatahandler/xdripserver/XDripServer.kt
+
+Estimated effort discussed: 10–16 hours, provisional and dependent on runtime findings. No implementation or hardware tests performed as part of this document.

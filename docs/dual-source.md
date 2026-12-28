@@ -5,6 +5,9 @@ Date: 2026-12-28. Status: design proposal based on static source inspection; imp
 ## Objective
 Extend this ZeppOS companion miniapp to support two selectable Android CGM data sources, retaining the existing watchface (ddamT3/watchdrip-face-miband7) unchanged. No modification of Zepp Android, band firmware, or Android provider APKs. Keep app ID 28962, existing CMD_GET_INFO protocol and WatchDrip+ as default for backward compatibility. This is read-only CGM display, not a therapeutic control path.
 
+## Mandatory CGM cadence constraint
+The sensor produces one new measurement every 5 minutes (300 seconds). This is a fixed project requirement, not a configurable or automatically detected sampling interval. Both providers and all architecture alternatives must respect it. Provider delivery may be delayed relative to the measurement timestamp; distinguish sensor cadence, HTTP polling, retries and display refresh. Schedule acquisition around the last actual measurement timestamp plus 300 seconds; if the next measurement is not yet available, use bounded retries without treating the same timestamp as a new sample. Retry timing and power impact require hardware validation. Missing samples must not be fabricated. GDH one-minute history capability is outside the target sensor cadence and is not a requirement for this project.
+
 ## Architecture
 WatchDrip+ Android (127.0.0.1:29863/info.json?graph=1) OR GlucoDataHandler (127.0.0.1:17580) -> app-side provider adapter inside Zepp Android -> existing JSON result envelope -> watchface. The miniapp page runs on the band; app-side runs on the phone. Existing watchface can invoke app-side directly, without opening the miniapp page. Preserve original WatchDrip path, including existing optional commands.
 
@@ -42,7 +45,7 @@ No changes to watchface planned; revisit only if a proven platform constraint pr
 
 ## Validation / acceptance
 1. Capture baseline WatchDrip response and verify unchanged behavior before/after refactor.
-2. Unit fixtures: normal/high/low, unknown trend, signed delta, both unit settings, 1/5-minute history, empty/Error/malformed JSON, stale/future timestamps, missing thresholds, disconnection, graph gaps, bounded payload.
+2. Unit fixtures: normal/high/low, unknown trend, signed delta, both unit settings, five-minute sensor history and unexpected provider cadence, empty/Error/malformed JSON, stale/future timestamps, missing thresholds, disconnection, graph gaps, bounded payload.
 3. Build with known Zeus CLI 1.8.2, target mi-band7-intl (deviceSource 263), preview QR via Zepp developer mode. Use static face during transfer if BLE congestion occurs.
 4. Real phone: enable GDH localhost server; verify app-side access, timeout, normal display, graph, AOD, stale and reconnect. Compare values and timestamps to GDH.
 5. Switch both directions; verify persistence after miniapp/band/phone restart and update, lost ACK, no BLE, no mixed-source data or silent fallback.
